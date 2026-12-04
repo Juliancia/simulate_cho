@@ -19,3 +19,7 @@ Thumbs.db
 *.swp
 *.swo
 
+
+# Pliki robocze generatora podglądów PDF
+podglady_pdf/skrypty/_robocze/
+__pycache__/

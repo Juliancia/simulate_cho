@@ -9,6 +9,34 @@ import { calculateViability, calculateVCD, evaluateCulture, CHO_CONSTANTS } from
 import { MicroscopeEngine } from './microscope.js';
 import { BioprocessOptimizer } from './optimizer.js';
 
+/**
+ * Skrót do tłumaczeń (moduł ``window.I18n`` z js/i18n.js).
+ *
+ * @param {string} key Klucz tłumaczenia.
+ * @param {Object<string, string|number>} [params] Wartości wstawiane w miejsce ``{nazwa}``.
+ * @returns {string} Tekst w bieżącym języku.
+ */
+const t = (key, params) => window.I18n.t(key, params);
+
+/** Klasy CSS plakietki statusu wyniku i paska żywotności dla każdej kategorii oceny. */
+const STATUS_STYLES = {
+  success: {
+    badge: 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500 glow-emerald',
+    bar: 'bg-emerald-400 h-1.5 rounded-full transition-all duration-500',
+    text: 'text-emerald-400 font-bold'
+  },
+  warning: {
+    badge: 'badge-tech bg-teal-950 text-teal-300 border border-teal-600',
+    bar: 'bg-teal-400 h-1.5 rounded-full transition-all duration-500',
+    text: 'text-teal-300'
+  },
+  danger: {
+    badge: 'badge-tech bg-rose-950 text-rose-300 border border-rose-600',
+    bar: 'bg-rose-500 h-1.5 rounded-full transition-all duration-500',
+    text: 'text-rose-400'
+  }
+};
+
 class AppController {
   constructor() {
     this.currentView = 'lab'; // 'lab' lub 'ml'
@@ -29,6 +57,13 @@ class AppController {
     this.lastVCD = 0;
     this.sampleIncubated = false;
     this.isAIVerificationPhase = false;
+
+    // Stan elementów generowanych dynamicznie - pozwala przerysować je po zmianie języka
+    this.resultState = { kind: 'idle' };   // idle | incubated | incubatedAI | evaluated | optimumSet
+    this.cellCounts = null;                // null | 'waiting' | { alive, dead, total }
+    this.optState = 'idle';                // idle | running | done
+    this.calcRows = [];                    // [{ row, isFinal }] - tabela wyliczeń gradientu
+    this.lastModal = { viability: 98.2, isFromAI: true }; // ostatnie (lub domyślne) okno sukcesu
 
     // Cache elementów DOM
     this.dom = {
@@ -101,6 +136,52 @@ class AppController {
     this.initFirstSample();
     this.initConfetti();
     this.triggerKaTeX();
+
+    // Teksty zależne od stanu aplikacji w języku zapisanym przez użytkownika
+    this.refreshDynamicTexts();
+    document.addEventListener('i18n:change', () => this.handleLanguageChange());
+  }
+
+  /**
+   * Przerysowuje wszystkie teksty generowane w JavaScripcie w bieżącym języku.
+   * Teksty statyczne z HTML-a podmienia sam moduł i18n.
+   */
+  refreshDynamicTexts() {
+    this.updateChoInfoToggleText();
+    this.updateCostStat();
+    this.renderResultPanel();
+    this.renderCellCounts();
+    this.renderHistoryTable();
+    this.renderOptimizerStatus();
+    this.renderCalcTable();
+    this.renderModalTexts();
+  }
+
+  /** Reakcja na zmianę języka: teksty dynamiczne, wzory KaTeX i wykresy na płótnach. */
+  handleLanguageChange() {
+    this.refreshDynamicTexts();
+    this.triggerKaTeX();
+    if (this.currentView === 'ml') {
+      this.optimizer.renderSingleParamPlots('plot-2d-temp', 'plot-2d-ph', 'plot-2d-glucose');
+      const p = this.optimizer.lastRenderParams;
+      if (p) {
+        this.optimizer.render3DSurface(p.canvasId, p.currentTemp, p.currentPH, p.currentGlucose, p.trajectory, p.currentPoint);
+      }
+    }
+  }
+
+  /** Ustawia napis przycisku karty wiedzy CHO zależnie od tego, czy jest rozwinięta. */
+  updateChoInfoToggleText() {
+    if (!this.dom.txtToggleChoInfo || !this.dom.choInfoContent) return;
+    const isHidden = this.dom.choInfoContent.classList.contains('hidden');
+    this.dom.txtToggleChoInfo.innerText = t(isHidden ? 'info.toggle.show' : 'info.toggle.hide');
+  }
+
+  /** Wyświetla łączny koszt prób w formacie liczbowym bieżącego języka. */
+  updateCostStat() {
+    if (this.dom.statCost) {
+      this.dom.statCost.innerText = `${this.totalCost.toLocaleString(window.I18n.getLocale())} PLN`;
+    }
   }
 
   initFirstSample() {
@@ -140,7 +221,7 @@ class AppController {
     // Przycisk wyczyszczenia danych na bieżącym urządzeniu
     if (this.dom.btnClearHistory) {
       this.dom.btnClearHistory.addEventListener('click', () => {
-        if (confirm('Czy na pewno chcesz zresetować historię prób i koszty na tym urządzeniu?')) {
+        if (confirm(t('confirm.clear'))) {
           this.clearUserData();
         }
       });
@@ -180,14 +261,8 @@ class AppController {
     // 9. Rozwijanie / zwijanie karty wiedzy CHO i kosztów
     if (this.dom.btnToggleChoInfo && this.dom.choInfoContent) {
       this.dom.btnToggleChoInfo.addEventListener('click', () => {
-        const isHidden = this.dom.choInfoContent.classList.contains('hidden');
-        if (isHidden) {
-          this.dom.choInfoContent.classList.remove('hidden');
-          if (this.dom.txtToggleChoInfo) this.dom.txtToggleChoInfo.innerText = 'Zwiń wiedzę bioinżynierską';
-        } else {
-          this.dom.choInfoContent.classList.add('hidden');
-          if (this.dom.txtToggleChoInfo) this.dom.txtToggleChoInfo.innerText = 'Rozwiń wiedzę bioinżynierską';
-        }
+        this.dom.choInfoContent.classList.toggle('hidden');
+        this.updateChoInfoToggleText();
       });
     }
   }
@@ -257,13 +332,13 @@ class AppController {
     this.totalCost += CHO_CONSTANTS.BASE_COST_PLN;
 
     this.dom.statAttempts.innerText = this.attempts;
-    this.dom.statCost.innerText = `${this.totalCost.toLocaleString('pl-PL')} PLN`;
+    this.updateCostStat();
     this.saveUserData();
 
     const originalText = this.dom.btnIncubate.innerHTML;
     this.dom.btnIncubate.innerHTML = `
       <svg class="animate-spin -ml-1 mr-2 h-4 w-4 text-white inline-block" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
-      <span>Inkubacja w toku (3.5 dnia)...</span>
+      <span>${t('bio.incubating')}</span>
     `;
     this.dom.btnIncubate.disabled = true;
 
@@ -280,26 +355,10 @@ class AppController {
       this.microscope.loadSample(this.lastViability, this.lastVCD, false);
 
       if (this.isAIVerificationPhase) {
-        this.dom.resDescription.innerHTML = `
-          <div class="space-y-1.5 p-3 bg-blue-950/80 border border-blue-500 rounded-xl text-blue-100">
-            <div class="text-white font-bold flex items-center gap-2">
-              <span class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
-              Próbka z optymalnego bioreaktora zainkubowana (3.5 dnia)!
-            </div>
-            <p class="text-xs text-[#DFEFF6]/90 leading-relaxed">
-              Komórki CHO namnożyły się w warunkach optimum wyliczonego cyfrowo. Teraz kliknij podświetlony przycisk <strong>„Wpuść Błękit Trypanu”</strong> poniżej, aby policzyć żywe komórki i zweryfikować szczelność błon komórkowych!
-            </p>
-          </div>
-        `;
         this.dom.btnTrypan.classList.add('animate-bounce', 'ring-4', 'ring-blue-400');
-      } else {
-        this.dom.resDescription.innerHTML = `
-          <span class="text-cyan-300 font-bold">Próbka pobrana z bioreaktora!</span><br>
-          Komórki są w polu widzenia. Kliknij poniżej <strong>Wpuść Błękit Trypanu</strong>, aby policzyć komórki żywe i martwe.
-        `;
       }
-      this.dom.statusBadge.innerText = 'Próbka gotowa';
-      this.dom.statusBadge.className = 'badge-tech bg-blue-950 text-blue-300 border border-blue-700';
+      this.resultState = { kind: this.isAIVerificationPhase ? 'incubatedAI' : 'incubated' };
+      this.renderResultPanel();
     }, 500);
   }
 
@@ -323,39 +382,20 @@ class AppController {
 
       // Dokładne zliczenie komórek w polu mikroskopu
       const stats = this.microscope.cellStats;
-      if (stats && this.dom.resCellCounts) {
-        this.dom.resCellCounts.innerHTML = `
-          <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 mr-1 shadow-sm shadow-emerald-400/50"></span><span class="text-emerald-400 font-bold">${stats.alive} żywych</span> | 
-          <span class="inline-block w-2.5 h-2.5 rounded-full bg-blue-500 mr-1 shadow-sm shadow-blue-500/50"></span><span class="text-blue-400 font-bold">${stats.dead} martwych</span>
-          <span class="text-slate-500 font-normal">(${stats.total} łącznie)</span>
-        `;
+      if (stats) {
+        this.cellCounts = { alive: stats.alive, dead: stats.dead, total: stats.total };
+        this.renderCellCounts();
       }
 
       const evaluation = evaluateCulture(roundedV, this.lastVCD);
-      this.dom.resDescription.innerHTML = `
-        <strong class="text-white">${evaluation.title}:</strong> ${evaluation.message}
-      `;
-
       const wasAIVerification = this.isAIVerificationPhase;
       this.isAIVerificationPhase = false;
 
+      this.resultState = { kind: 'evaluated', status: evaluation.status };
+      this.renderResultPanel();
+      this.dom.barViability.className = STATUS_STYLES[evaluation.status].bar;
       if (evaluation.status === 'success') {
-        this.dom.statusBadge.className = 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500 glow-emerald';
-        this.dom.statusBadge.innerText = evaluation.badge;
-        this.dom.barViability.className = 'bg-emerald-400 h-1.5 rounded-full transition-all duration-500';
         this.triggerSuccessModal(roundedV, wasAIVerification);
-      } else if (evaluation.status === 'warning') {
-        this.dom.statusBadge.className = 'badge-tech bg-teal-950 text-teal-300 border border-teal-600';
-        this.dom.statusBadge.innerText = evaluation.badge;
-        this.dom.barViability.className = 'bg-teal-400 h-1.5 rounded-full transition-all duration-500';
-      } else if (evaluation.status === 'caution') {
-        this.dom.statusBadge.className = 'badge-tech bg-amber-950 text-amber-300 border border-amber-600';
-        this.dom.statusBadge.innerText = evaluation.badge;
-        this.dom.barViability.className = 'bg-amber-400 h-1.5 rounded-full transition-all duration-500';
-      } else {
-        this.dom.statusBadge.className = 'badge-tech bg-rose-950 text-rose-300 border border-rose-600';
-        this.dom.statusBadge.innerText = evaluation.badge;
-        this.dom.barViability.className = 'bg-rose-500 h-1.5 rounded-full transition-all duration-500';
       }
 
       // Zapisanie do historii
@@ -371,6 +411,101 @@ class AppController {
     });
   }
 
+  /**
+   * Wypełnia plakietkę statusu i opis wyniku zgodnie z ``this.resultState``.
+   */
+  renderResultPanel() {
+    const state = this.resultState;
+    const badge = this.dom.statusBadge;
+    const desc = this.dom.resDescription;
+
+    switch (state.kind) {
+      case 'incubated':
+        badge.className = 'badge-tech bg-blue-950 text-blue-300 border border-blue-700';
+        badge.innerText = t('res.badge.ready');
+        desc.innerHTML = t('res.desc.incubated');
+        break;
+      case 'incubatedAI':
+        badge.className = 'badge-tech bg-blue-950 text-blue-300 border border-blue-700';
+        badge.innerText = t('res.badge.ready');
+        desc.innerHTML = `
+          <div class="space-y-1.5 p-3 bg-blue-950/80 border border-blue-500 rounded-xl text-blue-100">
+            <div class="text-white font-bold flex items-center gap-2">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400 animate-pulse"></span>
+              ${t('res.desc.incubatedAI.title')}
+            </div>
+            <p class="text-xs text-[#DFEFF6]/90 leading-relaxed">${t('res.desc.incubatedAI.body')}</p>
+          </div>
+        `;
+        break;
+      case 'evaluated':
+        badge.className = STATUS_STYLES[state.status].badge;
+        badge.innerText = t(`eval.${state.status}.badge`);
+        desc.innerHTML = `<strong class="text-white">${t(`eval.${state.status}.title`)}:</strong> ${t(`eval.${state.status}.message`)}`;
+        break;
+      case 'optimumSet':
+        badge.className = 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500';
+        badge.innerText = t('res.badge.optimumSet');
+        desc.innerHTML = `
+          <div class="space-y-1.5 p-3 bg-emerald-950/80 border border-emerald-500 rounded-xl text-emerald-100">
+            <div class="text-white font-bold flex items-center gap-2">
+              <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
+              ${t('res.desc.optimumSet.title')}
+            </div>
+            <p class="text-xs text-[#DFEFF6]/90 leading-relaxed">${t('res.desc.optimumSet.body')}</p>
+          </div>
+        `;
+        break;
+      default:
+        badge.className = 'badge-tech bg-[#1B1D3A] text-[#DFEFF6] border border-[#4043A0]';
+        badge.innerText = t('res.badge.idle');
+        desc.innerHTML = t('res.desc.idle');
+    }
+  }
+
+  /** Wyświetla zliczenie komórek żywych i martwych zgodnie z ``this.cellCounts``. */
+  renderCellCounts() {
+    const el = this.dom.resCellCounts;
+    if (!el) return;
+    const counts = this.cellCounts;
+    if (counts === null) {
+      el.innerText = t('res.counts.empty');
+    } else if (counts === 'waiting') {
+      el.innerText = t('res.counts.waiting');
+    } else {
+      el.innerHTML = `
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 mr-1 shadow-sm shadow-emerald-400/50"></span><span class="text-emerald-400 font-bold">${t('res.counts.alive', { n: counts.alive })}</span> |
+        <span class="inline-block w-2.5 h-2.5 rounded-full bg-blue-500 mr-1 shadow-sm shadow-blue-500/50"></span><span class="text-blue-400 font-bold">${t('res.counts.dead', { n: counts.dead })}</span>
+        <span class="text-slate-500 font-normal">${t('res.counts.total', { n: counts.total })}</span>
+      `;
+    }
+  }
+
+  /** Odbudowuje tabelę dziennika prób z ``this.optimizer.history``. */
+  renderHistoryTable() {
+    const body = this.dom.historyTableBody;
+    body.innerHTML = '';
+    this.dom.historyEmptyRow = null;
+    if (this.optimizer.history.length === 0) {
+      body.innerHTML = `
+        <tr id="history-empty-row">
+          <td colspan="7" class="py-4 text-center text-[#DFEFF6]/50 italic font-sans">${t('hist.empty')}</td>
+        </tr>
+      `;
+      this.dom.historyEmptyRow = document.getElementById('history-empty-row');
+      return;
+    }
+    for (const exp of this.optimizer.history) {
+      this.appendHistoryRow(exp, evaluateCulture(exp.viability, exp.vcd));
+    }
+  }
+
+  /**
+   * Dodaje na górze tabeli dziennika wiersz z wynikiem jednej próby.
+   *
+   * @param {{id: number, temp: number, ph: number, glucose: number, viability: number, vcd: number}} exp Zapisana próba.
+   * @param {{status: string}} evalResult Ocena hodowli z ``evaluateCulture``.
+   */
   appendHistoryRow(exp, evalResult) {
     if (this.dom.historyEmptyRow) {
       this.dom.historyEmptyRow.remove();
@@ -380,10 +515,7 @@ class AppController {
     const row = document.createElement('tr');
     row.className = 'hover:bg-slate-800/40 transition-colors text-slate-300';
 
-    let badgeColor = 'text-rose-400';
-    if (evalResult.status === 'success') badgeColor = 'text-emerald-400 font-bold';
-    else if (evalResult.status === 'warning') badgeColor = 'text-teal-300';
-    else if (evalResult.status === 'caution') badgeColor = 'text-amber-400';
+    const badgeColor = STATUS_STYLES[evalResult.status].text;
 
     row.innerHTML = `
       <td class="py-2.5 px-3 font-bold text-slate-400">#${exp.id}</td>
@@ -391,10 +523,10 @@ class AppController {
       <td class="py-2.5 px-3">${exp.ph.toFixed(2)}</td>
       <td class="py-2.5 px-3">${exp.glucose.toFixed(1)} g/L</td>
       <td class="py-2.5 px-3 ${badgeColor}">${exp.viability}%</td>
-      <td class="py-2.5 px-3">${exp.vcd} mln/mL</td>
+      <td class="py-2.5 px-3">${exp.vcd} ${t('units.mlnPerMl')}</td>
       <td class="py-2.5 px-3">
         <span class="text-[10px] px-2 py-0.5 rounded-full bg-slate-900 border border-slate-700 ${badgeColor}">
-          ${evalResult.badge}
+          ${t(`eval.${evalResult.status}.badge`)}
         </span>
       </td>
     `;
@@ -407,10 +539,11 @@ class AppController {
    */
   handleRunOptimizer() {
     this.dom.btnRunOptimizer.disabled = true;
-    this.dom.optStatus.innerText = 'Wspinaczka 3D w toku...';
-    this.dom.optStatus.className = 'badge-tech bg-[#4043A0] text-cyan-300 border border-cyan-400 animate-pulse';
+    this.optState = 'running';
+    this.renderOptimizerStatus();
 
     // Wyczyść tabelę wyliczeń kroków
+    this.calcRows = [];
     if (this.dom.calcStepsBody) {
       this.dom.calcStepsBody.innerHTML = '';
     }
@@ -445,15 +578,14 @@ class AppController {
         this.appendCalcStepRow(row);
       },
       (finalResult) => {
-        this.dom.optStatus.innerText = 'Szczyt Osiągnięty!';
-        this.dom.optStatus.className = 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500 glow-emerald';
+        this.optState = 'done';
+        this.renderOptimizerStatus();
         this.dom.btnRunOptimizer.disabled = false;
 
         this.dom.optResT.innerText = `${finalResult.finalTemp.toFixed(1)} °C`;
         this.dom.optResPH.innerText = `${finalResult.finalPH.toFixed(2)}`;
         this.dom.optResG.innerText = `${finalResult.finalGlucose.toFixed(1)} g/L`;
 
-        this.dom.telemetryGrad.innerText = '[0.00, 0.00, 0.00] (Szczyt płaski)';
         this.dom.telemetryViab.innerText = `${Math.round(finalResult.viability * 10) / 10} %`;
 
         // Końcowe odświeżenie 3D
@@ -478,8 +610,39 @@ class AppController {
     );
   }
 
+  /** Ustawia plakietkę stanu optymalizacji i opis gradientu zgodnie z ``this.optState``. */
+  renderOptimizerStatus() {
+    const status = this.dom.optStatus;
+    status.innerText = t(`opt.status.${this.optState}`);
+    if (this.optState === 'running') {
+      status.className = 'badge-tech bg-[#4043A0] text-cyan-300 border border-cyan-400 animate-pulse';
+    } else if (this.optState === 'done') {
+      status.className = 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500 glow-emerald';
+      this.dom.telemetryGrad.innerText = `[0.00, 0.00, 0.00] ${t('opt.grad.flat')}`;
+    } else {
+      status.className = 'badge-tech bg-[#4043A0] text-[#DFEFF6] border border-[#4043A0]';
+      this.dom.telemetryGrad.innerText = t('opt.grad.ready');
+    }
+  }
+
+  /** Odbudowuje tabelę wyliczeń gradientu z zapamiętanych wierszy ``this.calcRows``. */
+  renderCalcTable() {
+    if (!this.dom.calcStepsBody || this.calcRows.length === 0) return;
+    const rows = this.calcRows;
+    this.calcRows = [];
+    this.dom.calcStepsBody.innerHTML = '';
+    for (const { row, isFinal } of rows) this.appendCalcStepRow(row, isFinal);
+  }
+
+  /**
+   * Dodaje do tabeli wyliczeń wiersz jednego kroku wspinaczki gradientowej.
+   *
+   * @param {Object} row Wyliczenia kroku z optymalizatora (punkt, pochodne, norma, przesunięcie).
+   * @param {boolean} [isFinal=false] Czy to wiersz końcowy (osiągnięte optimum).
+   */
   appendCalcStepRow(row, isFinal = false) {
     if (!this.dom.calcStepsBody) return;
+    this.calcRows.push({ row, isFinal });
 
     if (this.dom.calcEmptyRow) {
       this.dom.calcEmptyRow.remove();
@@ -492,8 +655,8 @@ class AppController {
       : 'hover:bg-[#1B1D3A]/60 transition-colors text-[#DFEFF6]';
 
     const slopeStatus = isFinal || row.gradNorm < 2.0
-      ? '<span class="text-emerald-400 font-bold">★ Wierzchołek (Optimum: ∇f ≈ 0)</span>'
-      : '<span class="text-cyan-300">↗ Wspinaczka pod górę</span>';
+      ? `<span class="text-emerald-400 font-bold">${t('calc.slope.peak')}</span>`
+      : `<span class="text-cyan-300">${t('calc.slope.climb')}</span>`;
 
     tr.innerHTML = `
       <td class="py-2 px-3 font-bold text-slate-300">k = ${row.step}</td>
@@ -543,51 +706,39 @@ class AppController {
       this.dom.resViability.innerText = '--';
       this.dom.barViability.style.width = '0%';
       this.dom.resVCD.innerText = '--';
-      if (this.dom.resCellCounts) {
-        this.dom.resCellCounts.innerText = 'Zliczenie: oczekiwanie na inkubację';
-      }
+      this.cellCounts = 'waiting';
+      this.renderCellCounts();
 
-      this.dom.statusBadge.innerText = 'Optimum wstawione';
-      this.dom.statusBadge.className = 'badge-tech bg-emerald-950 text-emerald-300 border border-emerald-500';
-
-      this.dom.resDescription.innerHTML = `
-        <div class="space-y-1.5 p-3 bg-emerald-950/80 border border-emerald-500 rounded-xl text-emerald-100">
-          <div class="text-white font-bold flex items-center gap-2">
-            <span class="inline-block w-2.5 h-2.5 rounded-full bg-emerald-400 animate-ping"></span>
-            Parametry optymalne ustawione w bioreaktorze: 37.0°C, pH 7.20, glukoza 4.5 g/L!
-          </div>
-          <p class="text-xs text-[#DFEFF6]/90 leading-relaxed">
-            <strong>Krok 1:</strong> Kliknij podświetlony przycisk <strong>„Zainkubuj Próbkę”</strong> poniżej, aby uruchomić hodowlę.<br>
-            <strong>Krok 2:</strong> Następnie wpuść <strong>Błękit Trypanu</strong>, aby zweryfikować żywotność pod mikroskopem!
-          </p>
-        </div>
-      `;
+      this.resultState = { kind: 'optimumSet' };
+      this.renderResultPanel();
 
       // Wyróżnienie przycisku inkubacji
       this.dom.btnIncubate.classList.add('animate-bounce', 'ring-4', 'ring-emerald-400');
     }, 250);
   }
 
+  /**
+   * Pokazuje okno sukcesu z konfetti.
+   *
+   * @param {number} viability Uzyskana żywotność (%).
+   * @param {boolean} [isFromAI=false] Czy wynik pochodzi z weryfikacji optimum wyliczonego algorytmem.
+   */
   triggerSuccessModal(viability, isFromAI = false) {
-    this.dom.modalViability.innerText = `${viability}%`;
-    if (this.dom.modalTitle && this.dom.modalDesc) {
-      if (isFromAI) {
-        this.dom.modalTitle.innerText = 'Triumf Biologii Cyfrowej i Doświadczalnej!';
-        this.dom.modalDesc.innerHTML = `
-          Po wyliczeniu optimum przez algorytm gradientowy i zweryfikowaniu próby błękitem trypanu w laboratorium uzyskałeś 
-          <span class="text-emerald-400 font-bold text-sm">${viability}%</span> żywotności 
-          i maksymalną wydajność bioreaktora!
-        `;
-      } else {
-        this.dom.modalTitle.innerText = 'Znakomity Wynik Hodowli!';
-        this.dom.modalDesc.innerHTML = `
-          Uzyskałeś znakomitą żywotność <span class="text-emerald-400 font-bold text-sm">${viability}%</span> komórek CHO!
-        `;
-      }
-    }
+    this.lastModal = { viability, isFromAI };
+    this.renderModalTexts();
     this.dom.modalSuccess.classList.remove('hidden');
     this.dom.modalSuccess.classList.add('flex');
     this.launchConfetti();
+  }
+
+  /** Wypełnia tytuł i opis okna sukcesu zgodnie z ``this.lastModal``. */
+  renderModalTexts() {
+    if (!this.lastModal || !this.dom.modalTitle || !this.dom.modalDesc) return;
+    const { viability, isFromAI } = this.lastModal;
+    const value = `<span class="text-emerald-400 font-bold text-sm">${viability}%</span>`;
+    const variant = isFromAI ? 'ai' : 'manual';
+    this.dom.modalTitle.innerText = t(`modal.${variant}.title`);
+    this.dom.modalDesc.innerHTML = t(`modal.${variant}.desc`, { v: value });
   }
 
   // --- EFEKT KONFETTI W CANVAS ---
@@ -701,7 +852,7 @@ class AppController {
       if (typeof state.currentGlucose === 'number') this.currentGlucose = state.currentGlucose;
 
       if (this.dom.statAttempts) this.dom.statAttempts.innerText = this.attempts;
-      if (this.dom.statCost) this.dom.statCost.innerText = `${this.totalCost.toLocaleString('pl-PL')} PLN`;
+      this.updateCostStat();
 
       if (this.dom.sliderTemp) {
         this.dom.sliderTemp.value = this.currentTemp;
@@ -716,13 +867,9 @@ class AppController {
         this.dom.valGlucose.innerText = `${this.currentGlucose.toFixed(1)} g/L`;
       }
 
-      // Odtworzenie tabeli historii
+      // Odtworzenie historii (tabelę rysuje refreshDynamicTexts w bieżącym języku)
       if (Array.isArray(state.history) && state.history.length > 0) {
         this.optimizer.history = state.history;
-        for (const exp of state.history) {
-          const evalResult = evaluateCulture(exp.viability, exp.vcd);
-          this.appendHistoryRow(exp, evalResult);
-        }
       }
     } catch (e) {
       console.warn('LocalStorage load failed:', e);
@@ -742,15 +889,8 @@ class AppController {
     this.totalCost = 0;
     this.optimizer.history = [];
     if (this.dom.statAttempts) this.dom.statAttempts.innerText = '0';
-    if (this.dom.statCost) this.dom.statCost.innerText = '0 PLN';
-    if (this.dom.historyTableBody) {
-      this.dom.historyTableBody.innerHTML = `
-        <tr id="history-empty-row">
-          <td colspan="7" class="py-4 text-center text-[#DFEFF6]/50 italic font-sans">Brak przeprowadzonych prób. Zacznij od ustawienia suwaków!</td>
-        </tr>
-      `;
-      this.dom.historyEmptyRow = document.getElementById('history-empty-row');
-    }
+    this.updateCostStat();
+    this.renderHistoryTable();
   }
 }
 

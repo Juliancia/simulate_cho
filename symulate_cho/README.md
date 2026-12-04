@@ -69,6 +69,7 @@ Aplikacja została zaprojektowana w architekturze **Zero-Build Single Page Appli
 ### Zastosowany stack technologiczny:
 - **HTML5 i semantyczny DOM**: Dwuetapowy interfejs użytkownika z podziałem na Laboratorium oraz Biologię Cyfrową.
 - **Vanilla JavaScript (ES2022 Modules)**: Modularny kod w standardzie ES Modules (`model.js`, `microscope.js`, `optimizer.js`, `app.js`).
+- **Wersja polska i angielska**: przełącznik PL / EN w nagłówku. Teksty z HTML-a oznaczone są atrybutem `data-i18n`, angielskie tłumaczenia i teksty generowane w JavaScripcie są w `js/translations.js`, a mechanizm przełączania w `js/i18n.js`.
 - **Tailwind CSS**: Nowoczesny framework CSS ładowany przez CDN, w pełni ostylowany zgodnie z identyfikacją wizualną koła naukowego (paleta barw: `#1B1D3A`, `#4043A0`, `#DFEFF6`, `#C4455C` oraz typografia nagłówkowa `Gochi Hand` i `Sriracha`).
 - **Oficjalne logo koła**: Zintegrowane zasoby graficzne z repozytorium `biologiacyfrowa/website_BC` umieszczone w nawigacji oraz stopce.
 - **HTML5 Canvas 2D (Mikroskop cyfrowy)**:

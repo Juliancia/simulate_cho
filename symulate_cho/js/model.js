@@ -83,29 +83,17 @@ export function calculateVCD(viabilityPercent, glucose) {
 }
 
 /**
- * Ocenia jakość hodowli dla użytkownika
+ * Ocenia jakość hodowli dla użytkownika.
+ *
+ * Teksty opisu (tytuł, komunikat, plakietka) są w słowniku tłumaczeń
+ * pod kluczami ``eval.<status>.title|message|badge``.
+ *
+ * @param {number} viabilityPercent Żywotność komórek w procentach.
+ * @param {number} vcd Gęstość komórek żywych (mln/mL).
+ * @returns {{status: 'success'|'warning'|'danger'}} Kategoria wyniku hodowli.
  */
 export function evaluateCulture(viabilityPercent, vcd) {
-  if (viabilityPercent >= 90 && vcd >= 4.0) {
-    return {
-      status: "success",
-      title: "Doskonała hodowla!",
-      message: "Parametry zbliżone do optimum bioreaktora przemysłowego. Wysoka ekspresja białka!",
-      badge: "Sukces przemysłowy"
-    };
-  } else if (viabilityPercent >= 75 && vcd >= 2.0) {
-    return {
-      status: "warning",
-      title: "Hodowla umiarkowana",
-      message: "Komórki przeżyły, ale stres środowiskowy ogranicza tempo podziałów i plon.",
-      badge: "Wymaga optymalizacji"
-    };
-  } else {
-    return {
-      status: "danger",
-      title: "Krytyczny stan hodowli",
-      message: "Większość komórek obumarła lub uległa lizie. Błękit trypanu wniknął do cytoplazmy.",
-      badge: "Liza / Apoptoza"
-    };
-  }
+  if (viabilityPercent >= 90 && vcd >= 4.0) return { status: 'success' };
+  if (viabilityPercent >= 75 && vcd >= 2.0) return { status: 'warning' };
+  return { status: 'danger' };
 }

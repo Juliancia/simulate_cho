@@ -9,6 +9,14 @@
 
 import { calculateViability, CHO_CONSTANTS } from './model.js';
 
+/**
+ * Zwraca etykietę wykresu w bieżącym języku (moduł ``window.I18n`` z js/i18n.js).
+ *
+ * @param {string} key Klucz tłumaczenia.
+ * @returns {string} Przetłumaczony tekst lub sam klucz, gdy i18n nie jest wczytany.
+ */
+const t = (key) => (window.I18n ? window.I18n.t(key) : key);
+
 export class BioprocessOptimizer {
   constructor() {
     this.history = []; // Zebrane eksperymenty manualne
@@ -78,7 +86,7 @@ export class BioprocessOptimizer {
   renderSingleParamPlots(canvasTempId, canvasPHId, canvasGlucoseId) {
     this.drawParamCurve2D(
       canvasTempId,
-      'Temperatura (°C)',
+      t('chart.temp'),
       CHO_CONSTANTS.TEMP_MIN,
       CHO_CONSTANTS.TEMP_MAX,
       CHO_CONSTANTS.OPT_TEMP,
@@ -90,7 +98,7 @@ export class BioprocessOptimizer {
 
     this.drawParamCurve2D(
       canvasPHId,
-      'Kwasowość (pH)',
+      t('chart.ph'),
       CHO_CONSTANTS.PH_MIN,
       CHO_CONSTANTS.PH_MAX,
       CHO_CONSTANTS.OPT_PH,
@@ -102,7 +110,7 @@ export class BioprocessOptimizer {
 
     this.drawParamCurve2D(
       canvasGlucoseId,
-      'Glukoza (g/L)',
+      t('chart.glucose'),
       CHO_CONSTANTS.GLUCOSE_MIN,
       CHO_CONSTANTS.GLUCOSE_MAX,
       CHO_CONSTANTS.OPT_GLUCOSE,
@@ -502,14 +510,14 @@ export class BioprocessOptimizer {
 
     ctx.fillStyle = '#065f46';
     ctx.font = 'bold 11px -apple-system, sans-serif';
-    ctx.fillText('SZCZYT OPTIMUM (98.2%)', optPt.sx, optPt.sy - 18);
+    ctx.fillText(t('chart.peak'), optPt.sx, optPt.sy - 18);
     ctx.restore();
 
     // Wskazówka interakcji 3D
     ctx.fillStyle = '#64748b';
     ctx.font = '10px -apple-system, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText('🖱️ Przeciągnij myszką, aby obrócić wykres 3D', w - 12, h - 10);
+    ctx.fillText(t('chart.drag'), w - 12, h - 10);
 
     ctx.restore();
   }
@@ -580,7 +588,7 @@ export class BioprocessOptimizer {
     // Etykieta płaszczyzny stycznej
     ctx.fillStyle = '#9f1239';
     ctx.font = 'bold 11px -apple-system, sans-serif';
-    ctx.fillText('Płaszczyzna styczna ∇f', center.sx + 14, center.sy - 12);
+    ctx.fillText(t('chart.tangent'), center.sx + 14, center.sy - 12);
 
     ctx.restore();
   }
